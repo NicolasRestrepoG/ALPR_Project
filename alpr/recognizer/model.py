@@ -88,8 +88,12 @@ class PositionalAttentionHead(nn.Module):
     """Six learned queries attend over the 24 columns (single head, scaled
     dot-product). Keys carry the column position; values carry glyph features only.
     Positions 1-3 are classified over 26 letters, 4-6 over 10 digits. A separate
-    validity head (mean over columns → 256 → 64 → 1) says whether this is a readable
-    particular plate at all."""
+    validity head (max over columns → 256 → 64 → 1) says whether this is a readable
+    particular plate at all.
+
+    Max, not the mean of §9.2: a motorbike plate differs from a particular one in a
+    few columns (a letter in the last slot, COLOMBIA in the strip), and averaging 24
+    columns dilutes exactly that evidence. Same parameter count."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -128,7 +132,7 @@ class PositionalAttentionHead(nn.Module):
         slots = torch.einsum("bqc,bcd->bqd", attention, values)  # (B, 6, 256)
         letters = [head(slots[:, k]) for k, head in enumerate(self.letter_heads)]
         digits = [head(slots[:, 3 + k]) for k, head in enumerate(self.digit_heads)]
-        validity = self.validity(seq.mean(dim=1)).squeeze(-1)
+        validity = self.validity(seq.amax(dim=1)).squeeze(-1)
         return HeadOutput(letters, digits, validity, attention)
 
 

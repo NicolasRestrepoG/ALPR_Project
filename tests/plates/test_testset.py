@@ -181,3 +181,38 @@ def test_rotated_fixture_really_is_sideways():
     """Guard for the fixture above: without the rotation, its corners would not fit."""
     q = rotate_points(SCENE_QUAD, 270, SCENE_SIZE)
     assert max(p[1] for p in q) - min(p[1] for p in q) > max(p[0] for p in q) - min(p[0] for p in q)
+
+
+def test_replace_keeps_the_old_set_and_records_why(labelled):
+    freeze(labelled, ["rf"])
+    root = frozen_dir(labelled, "provisional")
+    store = LabelStore(labels_path(labelled, "rf"))
+    store.put("raw/rf/b3.png", plate="BBB223", plate_type=PlateType.PARTICULAR, corners=SCENE_QUAD)
+    with pytest.raises(FrozenSetError, match="--replace"):
+        freeze(labelled, ["rf"])
+    freeze(labelled, ["rf"], replace_reason="b3 was labelled BBB222; the photo reads BBB223")
+    assert verify(labelled) == []
+    assert any(e.plate == "BBB223" for e in load_entries(labelled))
+    old = [p for p in root.parent.iterdir() if p.name.startswith("provisional.replaced-")]
+    assert len(old) == 1 and (old[0] / MANIFEST_NAME).exists()  # kept, intact
+    readme = (root / "README.txt").read_text()
+    assert old[0].name in readme and "the photo reads BBB223" in readme
+
+
+def test_a_failed_replacement_restores_the_old_set(labelled, monkeypatch):
+    import alpr.plates.testset as ts
+
+    freeze(labelled, ["rf"])
+    before = (frozen_dir(labelled, "provisional") / MANIFEST_NAME).read_text()
+    monkeypatch.setattr(ts, "_readme", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        freeze(labelled, ["rf"], replace_reason="test")
+    assert (frozen_dir(labelled, "provisional") / MANIFEST_NAME).read_text() == before
+
+
+def test_cli_replace_needs_a_reason(labelled, monkeypatch, capsys):
+    monkeypatch.setenv("ALPR_DATA_ROOT", str(labelled.root))
+    assert main(["freeze", "rf"]) == 0
+    assert main(["freeze", "rf", "--replace"]) == 1
+    assert "--reason" in capsys.readouterr().err
+    assert main(["freeze", "rf", "--replace", "--reason", "label fix"]) == 0

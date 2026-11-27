@@ -121,14 +121,31 @@ def _read_only(path: Path) -> None:
     os.chmod(path, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
 
 
-def freeze(paths: DataPaths, sources: Sequence[str], *, name: str = "provisional") -> FreezeReport:
-    """Build the frozen set from the labels of `sources`. Refuses to overwrite."""
+def freeze(
+    paths: DataPaths,
+    sources: Sequence[str],
+    *,
+    name: str = "provisional",
+    replace_reason: str | None = None,
+) -> FreezeReport:
+    """Build the frozen set from the labels of `sources`. Refuses to overwrite.
+
+    A set is never edited in place. To correct one (a wrong label, say), pass
+    `replace_reason`: the old set is moved aside to `<name>.replaced-<time>/` intact,
+    and the new set's README records what it replaced and why — every result
+    reported against the old set stays traceable to it."""
     dest = frozen_dir(paths, name)
+    replaced = None
     if dest.exists():
-        raise FrozenSetError(
-            f"{dest} is already frozen. A frozen set is never rewritten; delete it by "
-            "hand (chmod -R u+w, then remove) if you really mean to replace it."
-        )
+        if not replace_reason:
+            raise FrozenSetError(
+                f"{dest} is already frozen. A frozen set is never rewritten; to replace "
+                "it, pass --replace with a --reason (the old set is kept aside)."
+            )
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        replaced = dest.with_name(f"{name}.replaced-{stamp}")
+        old_sums = (dest / SUMS_NAME).read_bytes() if (dest / SUMS_NAME).exists() else b""
+        dest.rename(replaced)
     labelled = []
     for source in sources:
         store = LabelStore(labels_path(paths, source))
@@ -205,7 +222,16 @@ def freeze(paths: DataPaths, sources: Sequence[str], *, name: str = "provisional
         report.char_counts = dict(counts)
 
         readme = partial / README_NAME
-        readme.write_text(_readme(report, sources))
+        text = _readme(report, sources)
+        if replaced is not None:
+            import hashlib
+
+            digest = hashlib.sha256(old_sums).hexdigest()[:16]
+            text += (
+                f"\nReplaces the set now at {replaced.name}/ (SHA256SUMS digest {digest}).\n"
+                f"Reason: {replace_reason}\n"
+            )
+        readme.write_text(text)
         _read_only(readme)
 
         sums = partial / SUMS_NAME
@@ -216,6 +242,8 @@ def freeze(paths: DataPaths, sources: Sequence[str], *, name: str = "provisional
     except BaseException:
         _make_writable(partial)
         shutil.rmtree(partial, ignore_errors=True)
+        if replaced is not None and not dest.exists():
+            replaced.rename(dest)  # a failed replacement leaves the old set in place
         raise
     return report
 

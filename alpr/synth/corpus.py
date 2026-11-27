@@ -18,10 +18,12 @@ result that cannot name its corpus is not a result.
 
 Sampling policy (plan, Sprint 3.2): letters and digits uniform — balanced per
 position here, so counts differ by at most one block; plate width log-uniform
-70-260 px; class mix 88% particular, 5% público, 2% moto, 3% CCPD, 2% non-plate
-(the plan's 7% público is split with the single-line motorbike plates found in
-the labelled photos). Municipalities are uniform: the DIVIPOLA list carries no
-population, so population weighting waits for a population source.
+70-260 px; class mix 84% particular, 5% público, 6% moto, 3% CCPD, 2% non-plate.
+The plan has 88% particular and 7% público; the single-line motorbike plates found
+in the labelled photos differ from a particular plate in one character and the
+strip, and at 2% the first run rejected only half of even the synthetic ones.
+Municipalities are uniform: the DIVIPOLA list carries no population, so population
+weighting waits for a population source.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ from alpr.synth.params import DEFAULT_RANGES, DIGITS, LETTERS, Ranges
 from alpr.synth.pipeline import ORDERS
 
 #: Bump whenever a change to the generator changes its output for the same spec.
-GENERATOR_VERSION = "3.2.1"
+GENERATOR_VERSION = "3.2.2"  # 3.2.2: público colour from data, IR mode off
 
 CLASSES = ("particular", "publico", "moto", "ccpd", "nonplate")
 RENDERED = ("particular", "publico", "moto")
@@ -63,9 +65,9 @@ class CorpusSpec:
     size: int = 20_000
     seed: int = 0
     class_mix: tuple[tuple[str, float], ...] = (
-        ("particular", 0.88),
+        ("particular", 0.84),
         ("publico", 0.05),
-        ("moto", 0.02),
+        ("moto", 0.06),
         ("ccpd", 0.03),
         ("nonplate", 0.02),
     )

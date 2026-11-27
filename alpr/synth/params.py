@@ -59,7 +59,11 @@ class Ranges:
     grille_p: float = 0.12
     bolts_p: float = 0.55
     dirt_p: float = 0.20
-    ir_p: float = 0.08
+    #: Infrared mode is off for V0: IR-rendered particular plates are grey, like real
+    #: público plates, and taught the validity head that grey plates can be valid
+    #: (first local run: 28 of 44 real público plates accepted). Re-enable (plan:
+    #: 0.08) for the IR-camera fine-tune, with IR público plates alongside.
+    ir_p: float = 0.0
     wear_p: float = 0.35
     # Sheeting and ink colour (albedo), from 169 labelled plates outside the test set:
     # hue (OpenCV 0-180) 15-25 around 20 — amber, not lemon; ink a warm dark grey.
@@ -68,7 +72,10 @@ class Ranges:
     plate_sat: tuple[float, float] = (175.0, 250.0)
     plate_val: tuple[float, float] = (195.0, 250.0)
     ink_level: tuple[float, float] = (14.0, 62.0)
-    publico_val: tuple[float, float] = (215.0, 248.0)  # white sheet, slightly warm
+    #: Público sheet: photographed grey and slightly cool, not paper white — median
+    #: RGB (163, 164, 172), 5-95% (109..231), from 65 labelled público plates.
+    publico_val: tuple[float, float] = (135.0, 235.0)
+    publico_cool: tuple[float, float] = (1.0, 1.08)  # blue / green
 
 
 DEFAULT_RANGES = Ranges()
@@ -321,7 +328,8 @@ def _plate_rgb(rng: np.random.Generator, r: Ranges) -> tuple[int, int, int]:
 
 def _publico_rgb(rng: np.random.Generator, r: Ranges) -> tuple[int, int, int]:
     v = float(rng.uniform(*r.publico_val))
-    return (round(v), round(v * 0.99), round(v * 0.95))
+    cool = float(rng.uniform(*r.publico_cool))
+    return (round(v * 0.99), round(v), min(255, round(v * cool)))
 
 
 def _ink_rgb(rng: np.random.Generator, r: Ranges) -> tuple[int, int, int]:

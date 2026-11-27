@@ -66,7 +66,8 @@ def test_choose_class_follows_the_mix():
     spec = CorpusSpec()
     rng = np.random.default_rng(0)
     counts = Counter(C.choose_class(spec, float(rng.random())) for _ in range(20000))
-    assert counts["particular"] / 20000 == pytest.approx(0.88, abs=0.01)
+    assert counts["particular"] / 20000 == pytest.approx(0.84, abs=0.01)
+    assert counts["moto"] / 20000 == pytest.approx(0.06, abs=0.005)
     assert counts["ccpd"] / 20000 == pytest.approx(0.03, abs=0.005)
 
 

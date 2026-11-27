@@ -144,3 +144,18 @@ def test_runs_on_mps_with_the_same_shapes(model):
     m = Recognizer().to("mps").eval()
     out = m(torch.randn(2, 3, 96, 192, device="mps"))
     assert [tuple(t.shape) for t in out.logits] == [(2, 26)] * 3 + [(2, 10)] * 3
+
+
+def test_validity_sees_a_single_column():
+    """Max-pooling: evidence in one column (a letter in the last slot) reaches the
+    validity head undiluted by the other 23."""
+    torch.manual_seed(0)
+    head = PositionalAttentionHead().eval()
+    seq = torch.zeros(1, 24, 256)
+    bumped = seq.clone()
+    bumped[0, 21, :] = 5.0
+    with torch.no_grad():
+        a, b = head(seq).validity, head(bumped).validity
+        pooled = head.validity[0](bumped.amax(dim=1))
+    assert not torch.allclose(a, b)
+    assert torch.allclose(head.validity[2](head.validity[1](pooled)).squeeze(-1), b)

@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--corpus", help="corpus hash or prefix (default: the newest corpus)")
     p.add_argument("--epochs", type=int, default=40)
     p.add_argument("--batch", type=int, default=256)
-    p.add_argument("--lr", type=float, default=3e-3, help="OneCycle max learning rate")
+    p.add_argument("--lr", type=float, default=2e-3, help="OneCycle max learning rate")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="auto", help="auto | mps | cuda | cpu")
     p.add_argument("--name", help="run directory name (default: <time>_<corpus>)")

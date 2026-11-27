@@ -1,7 +1,8 @@
 """The training loop (plan §9.5, Sprint 4.2), built to run locally.
 
     AdamW (β 0.9/0.999, weight decay 0.05, none on norms, biases, embeddings)
-    OneCycle (max_lr 3e-3, pct_start 0.15, div 25, final_div 1e4), batch 256
+    OneCycle (max_lr 2e-3 — the plan's 3e-3 diverged briefly at its peak — pct_start
+    0.15, div 25, final_div 1e4), batch 256
     gradient clip at global norm 5.0; label smoothing 0.05 on the six heads
     validity: BCE-with-logits, pos_weight = negatives / positives, weight 0.3
     negatives: the six character losses are masked out entirely
@@ -68,7 +69,9 @@ class TrainConfig:
     corpus: str | None = None  # hash, prefix or path; None = newest
     epochs: int = 40
     batch: int = 256
-    max_lr: float = 3e-3
+    #: The plan's 3e-3 collapsed the first local run for two epochs right after the
+    #: warm-up peak (epoch 8: every metric 0%, recovered by epoch 10).
+    max_lr: float = 2e-3
     weight_decay: float = 0.05
     label_smoothing: float = 0.05
     validity_weight: float = 0.3

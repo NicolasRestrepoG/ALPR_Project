@@ -206,6 +206,9 @@ plates, frozen into `data/provisional_test/provisional/`:
 - Images are copied byte for byte with source, licence and attribution per entry,
   made read-only and listed in `SHA256SUMS`. `annotate verify` rechecks them, and
   `freeze` refuses to overwrite an existing set.
+- To correct a set (a wrong label), fix the label and run `annotate freeze ...
+  --replace --reason "..."`: the old set is moved aside intact, not deleted, and the
+  new set's README records what it replaced and why.
 
 Read entries with `load_entries` and images with `entry_image` from
 `alpr.plates.testset` (it applies any rotation tag). These images must never be
@@ -320,11 +323,17 @@ Each sample is written already rectified (corner jitter baked in) as
 
 | Class | Share | What it is |
 |---|---|---|
-| particular | 88% | the plates to read — the only `valid` class |
-| público | 5% | white sheet, same layout |
-| moto | 2% | `LLLDDL` with COLOMBIA in the strip, as in the labelled photos |
+| particular | 84% | the plates to read — the only `valid` class |
+| público | 5% | grey-white sheet (colour measured on 65 real público plates), same layout |
+| moto | 6% | `LLLDDL` with COLOMBIA in the strip, as in the labelled photos |
 | ccpd | 3% | real Chinese plates, rectified from their corners |
 | non-plate | 2% | textured, plate-shaped patches of vehicle fronts |
+
+The plan's mix is 88% particular, 7% público. The first local training run showed
+why it changed: at 2%, motorbike plates were accepted as valid half the time even
+when synthetic (13 of 15 real ones). Infrared mode is also off for V0 — its grey
+particular plates looked like real público plates and taught the model to accept
+them; it returns for the IR-camera fine-tune.
 
 Letters and digits are uniform and balanced per position (spread 3.5% / 1.7%);
 plate width is log-uniform 70–260 px. Municipalities are uniform: the DIVIPOLA list
@@ -350,6 +359,8 @@ is Phase 4's first job: the correct order must win by at least 3 points.
 | CTC head (the Sprint 5.3 ablation): BiGRU 256→2×128, 37-way | → 24×37 | 305,957 |
 
 The parameter counts are tested exactly: if one is off, a layer is wrong. The
+validity head max-pools the 24 columns (§9.2 says mean): a motorbike plate differs
+from a particular one in a few columns, and averaging dilutes that. The
 letter/digit split makes the classic plate confusions (0/O, 1/I, 8/B, 5/S, 2/Z,
 6/G) impossible rather than unlikely — position 2 has no `0` to output.
 
@@ -380,7 +391,9 @@ holds `progress.png` (accuracy and loss curves) and `attention.png` (the attenti
 diagnostic), both redrawn every epoch — open them in Preview and they refresh —
 plus `log.txt`, the metrics files, `status.json` and the checkpoints.
 
-The recipe is the plan's (§9.5): AdamW, OneCycle at 3e-3, batch 256, clip 5.0,
+The recipe is the plan's (§9.5) with one change — the peak learning rate is 2e-3,
+not 3e-3, which briefly collapsed the first run right after its warm-up peak:
+AdamW, OneCycle, batch 256, clip 5.0,
 EMA 0.999 (evaluated and exported), label smoothing 0.05, character losses masked
 on negatives, validity at weight 0.3. The curriculum is a four-stage severity ramp
 done by sampling weights (A: easy only; B: ramp to 0.75 with 6% negatives; C: the

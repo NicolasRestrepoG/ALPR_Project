@@ -654,7 +654,14 @@ def cmd_measure(args: argparse.Namespace) -> int:
 def cmd_freeze(args: argparse.Namespace) -> int:
     from alpr.plates.testset import freeze
 
-    report = freeze(DataPaths.default(), args.sources, name=args.name)
+    if args.replace and not args.reason:
+        raise LabelError("--replace needs --reason (it is recorded in the new set's README)")
+    report = freeze(
+        DataPaths.default(),
+        args.sources,
+        name=args.name,
+        replace_reason=args.reason if args.replace else None,
+    )
     types = ", ".join(f"{k} {v}" for k, v in sorted(report.by_type.items()))
     print(f"frozen to {report.path}")
     print(f"{report.entries} entries ({types}) from {report.images} images")
@@ -773,6 +780,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("freeze", help="freeze the provisional test set")
     p.add_argument("sources", nargs="+", help="labelled sources to draw from")
     p.add_argument("--name", default="provisional", help="set name (default provisional)")
+    p.add_argument(
+        "--replace", action="store_true", help="replace an existing set (kept aside, not deleted)"
+    )
+    p.add_argument("--reason", help="why the set is replaced (required with --replace)")
     p.set_defaults(func=cmd_freeze)
 
     p = sub.add_parser("glyphs", help="extract the 36 characters from glyph_source plates")
