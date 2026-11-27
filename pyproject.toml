@@ -35,6 +35,7 @@ dev = [
 acquire = "alpr.data_sources.acquire:main"
 annotate = "alpr.plates.annotate:main"
 generate = "alpr.synth.generate:main"
+evaluate = "alpr.recognizer.evaluate:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["alpr"]

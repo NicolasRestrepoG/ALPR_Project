@@ -174,7 +174,7 @@ def preprocess(crops: object) -> Tensor:
         arr = arr[None]
     if arr.shape[1:] != (*INPUT_SIZE, 3):
         raise ValueError(f"expected (*, 96, 192, 3) RGB crops, got {arr.shape}")
-    x = torch.from_numpy(np.ascontiguousarray(arr)).permute(0, 3, 1, 2).float()
+    x = torch.from_numpy(np.ascontiguousarray(arr)).permute(0, 3, 1, 2).contiguous().float()
     return (x / 255.0 - MEAN) / STD
 
 

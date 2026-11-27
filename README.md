@@ -6,12 +6,12 @@ access control at a residential building.
 The project is planned in 8 phases and 20 sprints. This README covers only how to
 run what currently exists.
 
-**Status: Phases 1–3 complete; Phase 4 in progress (Sprint 4.1).** `data_sources`
+**Status: Phases 1–3 complete; Phase 4 in progress (Sprint 4.2).** `data_sources`
 has all eleven sources registered, licence-audited and reachable through one
 command. `plates` has the MT-001 geometry, rectification, the `annotate`
 labelling tool, a frozen provisional test set, the 36 extracted glyphs, and the
 plate renderer. `synth` has the degradation pipeline, the background corpus and the
-hash-identified corpus builder. `recognizer` has the model architecture.
+hash-identified corpus builder. `recognizer` has the model and the training loop.
 Nothing else exists yet, deliberately — one phase creates one module, and nothing
 is scaffolded ahead.
 
@@ -358,8 +358,40 @@ initialised to those columns' positional embeddings and the key projection to th
 identity. `alpr.recognizer.diagnostics.AttentionLog` records each epoch's peaks,
 flags any that are not left-to-right ordered, and draws a per-epoch figure.
 
-**Apple-GPU (MPS) runs are for shape and loss-direction sanity only.** MPS and CUDA
-differ numerically; every reported number comes from a CUDA run.
+### Training — `evaluate train`
+
+```bash
+evaluate train                       # newest corpus, 40 epochs, batch 256 (~25 min on an M2 Max)
+evaluate train --corpus 02e00ec5     # a specific corpus (hash or prefix)
+evaluate status --watch              # from another terminal: epoch table + live progress
+evaluate train --resume data/runs/<run>   # continue after Ctrl-C or a crash
+evaluate read data/runs/<run>/best.pt crop.png   # read rectified crops
+```
+
+Every epoch prints one line — synthetic validation, the real test set, and the gap
+between them, from epoch 1:
+
+```
+ep   5 B s≤0.30 loss 1.234 | synth 91.2% (char 98.5%) | real 54.0% (char 88.1%, cars 52.0%) | gap 37.2 | valid TA 97.0% FA 8.0% | attn [2, 6, 10, 14, 18, 22] ok | 36 s *
+```
+
+`*` marks a new best checkpoint. A run directory, `data/runs/<time>_<corpus>/`,
+holds `progress.png` (accuracy and loss curves) and `attention.png` (the attention
+diagnostic), both redrawn every epoch — open them in Preview and they refresh —
+plus `log.txt`, the metrics files, `status.json` and the checkpoints.
+
+The recipe is the plan's (§9.5): AdamW, OneCycle at 3e-3, batch 256, clip 5.0,
+EMA 0.999 (evaluated and exported), label smoothing 0.05, character losses masked
+on negatives, validity at weight 0.3. The curriculum is a four-stage severity ramp
+done by sampling weights (A: easy only; B: ramp to 0.75 with 6% negatives; C: the
+full distribution with 12%; D: hardest 20% boosted). If the attention peaks are not
+ordered at the end of stage A, the run stops.
+
+**Honest numbers.** `best.pt` is chosen by synthetic-validation exact match only;
+real-set metrics go to their own file, which nothing that selects a checkpoint
+reads. Training runs on CUDA (bf16), Apple MPS (fp32 — bf16 is slower there) or the
+CPU, but **every reported metric is computed on the CPU** from the EMA weights, so
+the numbers do not depend on the accelerator that trained the model.
 
 ## Two contracts that cause silent failures if ignored
 
@@ -421,6 +453,10 @@ alpr/synth/          [phase 3]  the synthetic corpus
 alpr/recognizer/     [phase 4]  the from-scratch recognizer (the only PyTorch user)
   model                         trunk, attention head, CTC head, Reading, read()
   diagnostics                   attention drift: per-epoch peaks and figure
+  data                          corpus in memory, real test set, curriculum
+  train                         the training loop, losses, EMA, honest selection
+  monitor                       epoch line, progress.png, `evaluate status`
+  evaluate           (CLI)      train, status, read
 tests/                          mirrors the module layout
 data/                           never in version control
 docs/
