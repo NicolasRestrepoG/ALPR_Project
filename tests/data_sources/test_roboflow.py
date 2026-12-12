@@ -10,6 +10,7 @@ from alpr.data_sources.roboflow import (
     PlacasColombianasSource,
     ProyectoPlacasSource,
     RoboflowError,
+    RoboflowProject,
     horizontal_flip_enabled,
     parse_yolo_label,
     plate_type_for_class,
@@ -118,9 +119,11 @@ def test_a_detection_box_does_not_imply_particular():
 # --------------------------------------------------------------------------- #
 
 
-def build_dataset(tmp_path, *, label_text="0 0.5 0.5 0.25 0.125"):
+def build_dataset(
+    tmp_path, *, label_text="0 0.5 0.5 0.25 0.125", source="roboflow_placas_colombia_itm"
+):
     paths = DataPaths(tmp_path).ensure()
-    root = paths.raw("roboflow_placas_colombianas") / "dataset"
+    root = paths.raw(source) / "dataset"
     (root / "train" / "images").mkdir(parents=True)
     (root / "train" / "labels").mkdir(parents=True)
     (root / "data.yaml").write_text("names: ['placa']\n")
@@ -131,7 +134,7 @@ def build_dataset(tmp_path, *, label_text="0 0.5 0.5 0.25 0.125"):
 
 def test_index_produces_box_only_records(tmp_path):
     paths = build_dataset(tmp_path)
-    records = list(PlacasColombianasSource(paths).index())
+    records = list(PlacasColombiaItmSource(paths).index())
 
     assert len(records) == 1
     rec = records[0]
@@ -139,7 +142,7 @@ def test_index_produces_box_only_records(tmp_path):
     assert rec.image_size == (640, 480)
     assert rec.plate is None
     assert "train" in rec.tags
-    assert rec.commercial_ok is True  # CC BY 4.0
+    assert rec.commercial_ok is True  # MIT
 
 
 def test_corners_are_never_fabricated_from_the_box(tmp_path):
@@ -149,19 +152,19 @@ def test_corners_are_never_fabricated_from_the_box(tmp_path):
     they are distinguishable — corners must be None, not a rectangle.
     """
     paths = build_dataset(tmp_path)
-    rec = next(iter(PlacasColombianasSource(paths).index()))
+    rec = next(iter(PlacasColombiaItmSource(paths).index()))
     assert rec.corners is None
     assert rec.has_corners is False
 
 
 def test_multiple_boxes_per_image_yield_multiple_records(tmp_path):
     paths = build_dataset(tmp_path, label_text="0 0.3 0.5 0.1 0.1\n0 0.7 0.5 0.1 0.1\n")
-    assert len(list(PlacasColombianasSource(paths).index())) == 2
+    assert len(list(PlacasColombiaItmSource(paths).index())) == 2
 
 
 def test_bad_label_lines_are_skipped_and_counted(tmp_path):
     paths = build_dataset(tmp_path, label_text="0 0.3 0.5 0.1 0.1\ngarbage line here\n")
-    source = PlacasColombianasSource(paths)
+    source = PlacasColombiaItmSource(paths)
     records = list(source.index())
     assert len(records) == 1
     assert source.last_index_skipped == 1
@@ -170,9 +173,9 @@ def test_bad_label_lines_are_skipped_and_counted(tmp_path):
 
 def test_image_without_a_label_file_is_skipped(tmp_path):
     paths = build_dataset(tmp_path)
-    root = paths.raw("roboflow_placas_colombianas") / "dataset"
+    root = paths.raw("roboflow_placas_colombia_itm") / "dataset"
     make_jpeg(root / "train" / "images" / "unlabelled.jpg", 640, 480)
-    source = PlacasColombianasSource(paths)
+    source = PlacasColombiaItmSource(paths)
     assert len(list(source.index())) == 1
     assert source.last_index_skipped == 1
 
@@ -256,3 +259,62 @@ def test_a_project_with_no_versions_explains_the_workaround(tmp_path, monkeypatc
     monkeypatch.setattr(rf, "_get_json", lambda url, **kw: {"versions": []})
     with pytest.raises(RoboflowError, match="fork it into your own workspace"):
         rf.resolve_version(PlacasColombianasSource.project, "pretend")
+
+
+def test_fork_spec_parses_with_and_without_version():
+    from alpr.data_sources.roboflow import parse_fork
+
+    assert parse_fork("ws/proj/3") == RoboflowProject("ws", "proj", 3)
+    assert parse_fork(" ws/proj/ ") == RoboflowProject("ws", "proj", None)
+    for bad in ("ws", "ws/proj/v1", "a/b/c/d"):
+        with pytest.raises(ValueError):
+            parse_fork(bad)
+
+
+def test_placas_colombianas_exports_from_the_fork_but_attributes_upstream(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROBOFLOW_PLACAS_COLOMBIANAS_FORK", "my-ws/my-fork/1")
+    src = PlacasColombianasSource(DataPaths(tmp_path).ensure())
+    assert src.export_project == RoboflowProject("my-ws", "my-fork", 1)
+    assert src.project.workspace == "licenseplates-gk27i"
+    assert "licenseplates-gk27i" in src.info.url
+
+
+def test_without_a_fork_the_upstream_project_is_used(tmp_path, monkeypatch):
+    from alpr.data_sources import roboflow as rf
+
+    monkeypatch.setattr(rf, "get_secret", lambda name: None)
+    src = PlacasColombianasSource(DataPaths(tmp_path).ensure())
+    assert src.export_project == src.project
+
+
+def test_placas_colombianas_indexes_one_record_per_image_with_its_reading(tmp_path):
+    """Character boxes are folded into one record carrying the auto-read text; the
+    plate field stays empty because a reading is a pre-fill, not a label."""
+    # S D W 2 2 8 as recovered class ids, plus a whole-plate box (25) and the
+    # municipality strip (44).
+    ids = [29, 6, 33, 14, 14, 10]
+    lines = [f"{c} {0.15 + 0.12 * k:.3f} 0.4 0.08 0.2" for k, c in enumerate(ids)]
+    lines += ["25 0.45 0.45 0.9 0.5", "44 0.45 0.62 0.4 0.06"]
+    paths = build_dataset(
+        tmp_path, label_text="\n".join(lines) + "\n", source="roboflow_placas_colombianas"
+    )
+    records = list(PlacasColombianasSource(paths).index())
+    assert len(records) == 1
+    rec = records[0]
+    assert rec.plate is None and rec.corners is None
+    assert rec.extra["autoread"] == "SDW228"
+    assert rec.extra["autoread_status"] == "ok"
+    assert len(rec.extra["chars"]) == 6
+    assert rec.box.as_list() == pytest.approx([0.0, 96.0, 576.0, 336.0])
+    assert {"grayscale", "preaugmented"} <= set(rec.tags)
+
+
+def test_placas_colombianas_frames_the_row_when_there_is_no_plate_box(tmp_path):
+    ids = [29, 6, 33, 14, 14, 10]
+    lines = [f"{c} {0.15 + 0.12 * k:.3f} 0.4 0.08 0.2" for k, c in enumerate(ids)]
+    paths = build_dataset(
+        tmp_path, label_text="\n".join(lines) + "\n", source="roboflow_placas_colombianas"
+    )
+    rec = next(iter(PlacasColombianasSource(paths).index()))
+    row_x1, row_x2 = (0.15 - 0.04) * 640, (0.75 + 0.04) * 640
+    assert rec.box.x1 < row_x1 and rec.box.x2 > row_x2  # padded around the row

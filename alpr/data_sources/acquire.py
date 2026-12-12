@@ -239,8 +239,9 @@ def cmd_keys(args: argparse.Namespace) -> int:
 
     known = [
         ("ROBOFLOW_API_KEY", "roboflow_placas_colombianas + 2 others", "Phase 1"),
+        ("ROBOFLOW_PLACAS_COLOMBIANAS_FORK", "roboflow_placas_colombianas export", "Sprint 5.1"),
         ("ALPR_DATA_ROOT", "where datasets live", "optional"),
-        ("COMMERCIAL_OCR_API_KEY", "baseline comparison", "Sprint 5.3"),
+        ("COMMERCIAL_OCR_API_KEY", "baseline comparison", "Sprint 7.2"),
         ("CONTACT_NAME", "licence-request emails", "gated sources"),
         ("CONTACT_EMAIL", "licence-request emails", "gated sources"),
     ]

@@ -1,7 +1,9 @@
 """`annotate` — label plates by clicking four corners and typing the text.
 
     annotate serve <source>     open the labelling page in a browser (local only)
+    annotate prefill <source>   pre-fill text + corners from character boxes, to verify
     annotate status <source>    progress, plate types, character coverage
+    annotate splits             build the study's CO-train / CO-unlab splits (--check)
     annotate sheet <source>     contact sheet of rectified crops — the Sprint 2.1 check
     annotate measure <source>   measure the plate layout from labelled, rectified plates
     annotate freeze <source>... freeze the provisional test set (glyph-source cars excluded)
@@ -47,11 +49,16 @@ from alpr.data_sources.storage import DataPaths
 from alpr.plates.geometry import CANONICAL_SIZE, MT001, PROVENANCE, PlateGeometry
 from alpr.plates.glyphs import find_characters
 from alpr.plates.labels import (
+    AUTO_CHECK_TAG,
+    AUTO_TAG,
+    AUTO_TAGS,
+    AUTO_TEXT_OK_TAG,
     KNOWN_TAGS,
     Item,
     LabelError,
     LabelStore,
     coverage,
+    is_verified,
     labels_path,
     list_items,
     load_labelled_image,
@@ -103,16 +110,33 @@ class _LRU(OrderedDict):
         return value
 
 
+def known_plates(paths: DataPaths, exclude: str | None = None) -> set[str]:
+    """Plates verified in every label file except `exclude`'s."""
+    out: set[str] = set()
+    for csv_path in sorted((paths.root / "labels").glob("*.csv")):
+        if csv_path.stem == exclude:
+            continue
+        out |= {lb.plate for lb in LabelStore(csv_path).all() if lb.plate and is_verified(lb)}
+    return out
+
+
 class AnnotateApp:
     """Everything the HTTP handler needs, and nothing about HTTP."""
 
     def __init__(self, paths: DataPaths, source: str, *, order: str = "size") -> None:
         self.paths = paths
         self.source = source
-        self.items: list[Item] = list_items(paths, source, order=order)
+        self.store = LabelStore(labels_path(paths, source))
+        if order == "cars":
+            from alpr.plates.prefill import car_first_order
+
+            self.items: list[Item] = car_first_order(
+                list_items(paths, source, order="name"), self.store, known_plates(paths, source)
+            )
+        else:
+            self.items = list_items(paths, source, order=order)
         if not self.items:
             raise LabelError(f"{source!r} has nothing to label")
-        self.store = LabelStore(labels_path(paths, source))
         self._lock = threading.Lock()
         self._images = _LRU(3)
         self._crops = _LRU(48)
@@ -248,9 +272,16 @@ class AnnotateApp:
             out["label"] = {
                 "plate": label.plate or "",
                 "plate_type": label.plate_type.value,
-                "tags": without_rotation(label.tags),
+                "tags": [t for t in without_rotation(label.tags) if t not in AUTO_TAGS],
                 "points": points,
             }
+            if AUTO_TAG in label.tags:
+                extra = (item.record.extra or {}) if item.record else {}
+                out["auto"] = {
+                    "read": extra.get("autoread"),
+                    "check": extra.get("check", []) if AUTO_CHECK_TAG in label.tags else [],
+                    "text_ok": AUTO_TEXT_OK_TAG in label.tags,
+                }
         return out
 
     def save(self, i: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -263,13 +294,20 @@ class AnnotateApp:
         corners = self.to_image_coords(i, points, rot) if points else None
         if corners is not None and len(corners) != 4:
             raise LabelError(f"click exactly four corners (got {len(corners)})")
+        # Saving is verifying: a pre-filled label stops being `auto` here.
+        tags = [t for t in (payload.get("tags") or []) if t not in AUTO_TAGS]
+        key = self.items[i].key
         self.store.put(
-            self.items[i].key,
+            key,
             plate=payload.get("plate"),
             plate_type=plate_type,
             corners=corners,
-            tags=with_rotation(payload.get("tags") or [], rot),
+            tags=with_rotation(tags, rot),
         )
+        if self.items[i].record is not None and "autoread" in (self.items[i].record.extra or {}):
+            from alpr.plates.prefill import propagate_text
+
+            propagate_text(self.store, self.items, key)
         return self.state()
 
     def delete(self, i: int) -> dict[str, Any]:
@@ -277,14 +315,16 @@ class AnnotateApp:
         return self.state()
 
     def state(self) -> dict[str, Any]:
-        done = [it.key in self.store for it in self.items]
+        labels = [self.store.get(it.key) for it in self.items]
+        done = [lb is not None and is_verified(lb) for lb in labels]
         cov = coverage(self.store.all())
         first_open = next((i for i, d in enumerate(done) if not d), 0)
-        plates = sorted({lb.plate for lb in self.store.all() if lb.plate})
+        plates = sorted({lb.plate for lb in self.store.all() if lb.plate and is_verified(lb)})
         return {
             "source": self.source,
             "total": len(self.items),
             "labelled": sum(done),
+            "prefilled": sum(lb is not None and not d for lb, d in zip(labels, done, strict=True)),
             "done": done,
             "first_open": first_open,
             "tags": list(KNOWN_TAGS),
@@ -447,7 +487,7 @@ def _labelled_quads(app_paths: DataPaths, source: str) -> list[tuple[Item, Any]]
     out = []
     for item in list_items(app_paths, source, order="name"):
         lb = store.get(item.key)
-        if lb is not None and lb.corners is not None:
+        if lb is not None and lb.corners is not None and is_verified(lb):
             out.append((item, lb))
     return out
 
@@ -563,11 +603,22 @@ def measure_layout(
 # --------------------------------------------------------------------------- #
 
 
+def _has_autoread(paths: DataPaths, source: str) -> bool:
+    items = list_items(paths, source, order="name") if source != "own_photos" else []
+    return any(it.record is not None and "autoread" in (it.record.extra or {}) for it in items)
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
-    app = AnnotateApp(DataPaths.default(), args.source, order=args.order)
+    paths = DataPaths.default()
+    order = args.order or ("cars" if _has_autoread(paths, args.source) else "size")
+    app = AnnotateApp(paths, args.source, order=order)
     server = make_server(app, args.port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    print(f"labelling {args.source}: {len(app.items)} items, {len(app.store)} already labelled")
+    st = app.state()
+    print(
+        f"labelling {args.source}: {len(app.items)} items, {st['labelled']} verified, "
+        f"{st['prefilled']} pre-filled to check (order: {order})"
+    )
     print(f"labels file: {app.store.path}")
     print(f"open {url}   (Ctrl-C to stop; every save is written immediately)")
     if not args.no_browser:
@@ -586,8 +637,26 @@ def cmd_status(args: argparse.Namespace) -> int:
     items = list_items(paths, args.source)
     store = LabelStore(labels_path(paths, args.source))
     cov = coverage(store.all())
-    with_corners = sum(1 for lb in store.all() if lb.corners)
+    with_corners = sum(1 for lb in store.all() if lb.corners and is_verified(lb))
+    auto = [lb for lb in store.all() if not is_verified(lb)]
     print(f"{args.source}: {cov.labelled} of {len(items)} labelled ({with_corners} with corners)")
+    if auto:
+        text_ok = sum(AUTO_TEXT_OK_TAG in lb.tags for lb in auto)
+        check = sum(AUTO_CHECK_TAG in lb.tags for lb in auto)
+        print(
+            f"pre-filled, not yet verified: {len(auto)} ({check} with characters to check, "
+            f"{text_ok} whose car's text is already confirmed)"
+        )
+    if _has_autoread(paths, args.source):
+        from alpr.plates.prefill import corner_agreement
+
+        agr = corner_agreement(paths, args.source)
+        if agr is not None:
+            print(
+                f"estimated vs corrected corners over {agr.n} verified photos: mean "
+                f"{agr.mean_pct:.1f}% of plate width, p95 {agr.p95_pct:.1f}%; "
+                f"auto-read text corrected on {agr.text_fixed}"
+            )
     print(f"labels file: {store.path}")
     if cov.by_type:
         print("by type: " + ", ".join(f"{k} {v}" for k, v in sorted(cov.by_type.items())))
@@ -600,6 +669,57 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"\nbelow 5: {' '.join(sorted(missing))}")
     else:
         print("\nevery character appears at least 5 times")
+    return 0
+
+
+def cmd_prefill(args: argparse.Namespace) -> int:
+    from alpr.plates.prefill import prefill
+
+    paths = DataPaths.default()
+    if not _has_autoread(paths, args.source):
+        raise LabelError(f"{args.source!r} has no auto-read text in its index")
+    r = prefill(paths, args.source)
+    rms = statistics.median(r.rms_mm) if r.rms_mm else float("nan")
+    print(
+        f"{args.source}: pre-filled {r.written} ({r.to_check} with characters to check); "
+        f"{r.kept} already labelled and untouched; {r.no_text} without readable text; "
+        f"{r.bad_fit} whose character boxes did not fit a plate"
+    )
+    print(f"median corner-fit residual {rms:.1f} mm")
+    print(f"next: annotate serve {args.source}   (pre-filled photos come in new-car-first order)")
+    return 0
+
+
+def cmd_splits(args: argparse.Namespace) -> int:
+    from alpr.plates import splits
+
+    paths = DataPaths.default()
+    if args.check:
+        problems = splits.verify(paths, args.name)
+        print(f"splits {args.name}: " + ("intact, no leaks" if not problems else "PROBLEMS"))
+        for p in problems:
+            print("  " + p)
+        return 1 if problems else 0
+    if args.replace and not args.reason:
+        raise LabelError("--replace needs --reason")
+    r = splits.build(
+        paths,
+        name=args.name,
+        test_name=args.test,
+        replace_reason=args.reason if args.replace else None,
+    )
+    tiers = ", ".join(f"{k} {v}" for k, v in sorted(r.train_by_tier.items()))
+    print(f"splits written to {r.path}")
+    print(f"  CO-test   '{r.test_name}': {r.test_cars} particular cars (frozen, referenced)")
+    print(f"  CO-train  {r.train} photos, {r.train_cars} cars ({tiers})")
+    for src, n in sorted(r.train_by_source.items()):
+        print(f"              {src}: {n}")
+    print(f"  CO-unlab  {r.unlab} photos (text unconfirmed, corners estimated)")
+    print(
+        f"  excluded  {r.excluded_test_car} photos of test cars, {r.excluded_test_photo} test "
+        f"photos/copies, {r.unlab_excluded_maybe_test} unlabelled that could be test cars"
+    )
+    print("  audit: no car crosses CO-train / CO-unlab / CO-test")
     return 0
 
 
@@ -750,12 +870,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument(
         "--order",
-        choices=["size", "name"],
-        default="size",
-        help="largest plates first (default) or by file name",
+        choices=["size", "name", "cars"],
+        default=None,
+        help="largest plates first, by file name, or new cars first "
+        "(default: cars for pre-filled sources, else size)",
     )
     p.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("prefill", help="pre-fill labels from a source's auto-read text")
+    p.add_argument("source", help="a source whose index carries auto-read text")
+    p.set_defaults(func=cmd_prefill)
+
+    p = sub.add_parser("splits", help="build (or --check) the study's CO-train/unlab splits")
+    p.add_argument("--name", default="v1")
+    p.add_argument("--test", default="provisional", help="the frozen set used as CO-test")
+    p.add_argument("--check", action="store_true", help="verify checksums and leakage")
+    p.add_argument("--replace", action="store_true")
+    p.add_argument("--reason")
+    p.set_defaults(func=cmd_splits)
 
     p = sub.add_parser("status", help="labelling progress and character coverage")
     p.add_argument("source")

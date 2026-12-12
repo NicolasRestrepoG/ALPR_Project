@@ -335,7 +335,7 @@ for each record where plate_type == "particular" and plate is set:
 
 Two independent tallies, `testset` and `close_ups`.
 
-- **testset target: 5** per character — Sprint 2.1 exit gate. Below this, Phase 5's
+- **testset target: 5** per character — Sprint 2.1 exit gate. Below this, Sprint 8.3's
   per-glyph error attribution is statistical noise rather than signal.
 - **close_ups target: 2** per character — Sprint 2.2. These become the 36 extracted
   glyphs, and the glyphs are the single highest-risk item in the project.
@@ -382,7 +382,7 @@ and `image_height` in the JSONL must equal what a raw header read returns.
 ### Flash — shoot some deliberately
 
 Colombian plates are **retroreflective**, and under flash they look nothing like a
-diffuse render. Phase 5 holds "add a retroreflective term to the renderer" in reserve
+diffuse render. Sprint 8.3 holds "add a retroreflective term to the renderer" in reserve
 as the highest-value unbuilt feature for exactly the moment the sim2real gap
 plateaus.
 

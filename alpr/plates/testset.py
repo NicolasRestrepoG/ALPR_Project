@@ -1,6 +1,6 @@
 """Freeze a provisional real test set from labelled public images.
 
-Until the own photos exist (before Phase 5), the V0 recognizer is scored on plates
+Until the own photos exist (before the V0 gate, Sprint 9.2), the V0 recognizer is scored on plates
 labelled from the Roboflow sources. A score is only worth something if the set it
 comes from cannot drift, so freezing does four things:
 
@@ -47,6 +47,7 @@ from alpr.plates.labels import (
     CHARSET,
     LabelError,
     LabelStore,
+    is_verified,
     labels_path,
     list_items,
     rotation_of,
@@ -153,7 +154,7 @@ def freeze(
             raise FrozenSetError(f"no labels for {source!r} — label it with `annotate serve`")
         for item in list_items(paths, source, order="name"):
             label = store.get(item.key)
-            if label is not None:
+            if label is not None and is_verified(label):  # never an untouched pre-fill
                 labelled.append((source, item, label))
 
     glyph_plates = {lb.plate for _, _, lb in labelled if "glyph_source" in lb.tags and lb.plate}
@@ -270,8 +271,8 @@ def _readme(report: FreezeReport, sources: Sequence[str]) -> str:
         f"{', '.join(f'{c}:{n}' for c, n in sorted(thin.items())) or 'none'}\n\n"
         "Rules: report results per car (group), not per photo. Never train on these\n"
         "images, and keep them out of detector fine-tuning splits. Corners are in the\n"
-        "frame after any rotN tag is applied. Replaced by the own-photo test set before\n"
-        "Phase 5.\n"
+        "frame after any rotN tag is applied. Joined by the own-photo test set at the V0\n"
+        "gate (Sprint 9.2).\n"
     )
 
 

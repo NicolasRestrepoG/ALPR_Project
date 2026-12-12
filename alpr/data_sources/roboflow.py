@@ -85,6 +85,16 @@ class RoboflowProject:
         return f"https://universe.roboflow.com/{self.workspace}/{self.project}"
 
 
+def parse_fork(spec: str) -> RoboflowProject:
+    """`workspace/project` or `workspace/project/version` → RoboflowProject."""
+    parts = [p for p in spec.strip().strip("/").split("/") if p]
+    if len(parts) not in (2, 3) or (len(parts) == 3 and not parts[2].isdigit()):
+        raise ValueError(
+            f"fork must be 'workspace/project' or 'workspace/project/version', got {spec!r}"
+        )
+    return RoboflowProject(parts[0], parts[1], int(parts[2]) if len(parts) == 3 else None)
+
+
 def api_key() -> str | None:
     """The Roboflow key from the environment or `.env`. None if unset."""
     return get_secret(API_KEY_ENV)
@@ -161,7 +171,7 @@ def resolve_version(project: RoboflowProject, key: str) -> int:
             "downloadable, and only the project's owner can generate one.\n"
             "Workaround: open the project on Universe, fork it into your own workspace, "
             "generate a version there with NO augmentation (never horizontal flip), then "
-            "point RoboflowProject at your workspace slug."
+            "set ROBOFLOW_PLACAS_COLOMBIANAS_FORK=<workspace>/<project>/<version> in .env."
         )
     numbers = []
     for v in versions:
@@ -316,6 +326,20 @@ class RoboflowSource(Source):
     last_index_errors: list[str] = []
     last_index_skipped: int = 0
 
+    #: Environment variable naming a fork to export from (`workspace/project[/version]`),
+    #: for projects whose owner never generated a version. None: no override.
+    fork_env: str | None = None
+
+    @property
+    def export_project(self) -> RoboflowProject:
+        """The project to download from: the fork in `fork_env` if set, else `project`.
+
+        Attribution (`info.url`, record tags) always names the original project. The
+        fork lives in `.env` because a personal workspace slug can carry personal data.
+        """
+        spec = get_secret(self.fork_env) if self.fork_env else None
+        return parse_fork(spec) if spec else self.project
+
     @property
     def archive_path(self) -> Path:
         return self.raw_dir / f"{self.project.project}.zip"
@@ -333,16 +357,20 @@ class RoboflowSource(Source):
                 message=API_KEY_INSTRUCTIONS,
             )
         self.raw_dir.mkdir(parents=True, exist_ok=True)
-        version = resolve_version(self.project, key)
+        try:
+            project = self.export_project
+        except ValueError as exc:
+            return FetchResult(source=self.name, status=Status.FAILED, message=str(exc))
+        version = resolve_version(project, key)
 
-        details = version_details(self.project, version, key)
+        details = version_details(project, version, key)
         augmentation = details.get("augmentation") or {}
         if horizontal_flip_enabled(augmentation):
             return FetchResult(
                 source=self.name,
                 status=Status.FAILED,
                 message=(
-                    f"{self.project.slug} v{version} bakes HORIZONTAL FLIP into its "
+                    f"{project.slug} v{version} bakes HORIZONTAL FLIP into its "
                     "exported images.\n"
                     "The project never horizontal-flips training data (plan §2): a front "
                     "plate is never seen mirrored, and flipping destroys the identity of "
@@ -352,14 +380,14 @@ class RoboflowSource(Source):
                 ),
             )
 
-        link = export_link(self.project, version, key)
+        link = export_link(project, version, key)
         download(link, self.archive_path, force=force, progress=False)
         if not zipfile.is_zipfile(self.archive_path):
             self.archive_path.unlink(missing_ok=True)
             return FetchResult(
                 source=self.name,
                 status=Status.FAILED,
-                message=f"{self.project.slug} v{version}: export was not a zip archive",
+                message=f"{project.slug} v{version}: export was not a zip archive",
             )
         extract_archive(self.archive_path, self.dataset_dir, force=force)
 
@@ -376,7 +404,7 @@ class RoboflowSource(Source):
         return FetchResult(
             source=self.name,
             status=Status.DOWNLOADED,
-            message=f"{self.project.slug} v{version} → {self.dataset_dir}{note}",
+            message=f"{project.slug} v{version} → {self.dataset_dir}{note}",
             paths=[str(self.dataset_dir)],
             bytes_written=self.archive_path.stat().st_size,
         )
@@ -453,6 +481,8 @@ class PlacasColombianasSource(RoboflowSource):
     """The one Colombian project with a verified, commercially usable licence."""
 
     project = RoboflowProject(workspace="licenseplates-gk27i", project="placas-colombianas")
+    #: The upstream project has no generated version; export from the owner's fork.
+    fork_env = "ROBOFLOW_PLACAS_COLOMBIANAS_FORK"
     info = SourceInfo(
         name="roboflow_placas_colombianas",
         title="Roboflow placas-colombianas",
@@ -460,9 +490,84 @@ class PlacasColombianasSource(RoboflowSource):
         access=AccessMode.API_KEY,
         purposes=frozenset({Purpose.DETECTOR_FINETUNE, Purpose.BACKGROUNDS}),
         url=project.url,
-        size_hint="~1,770 images",
-        notes="CC BY 4.0 — attribution required in the writeup. Box-only annotations.",
+        size_hint="1,760 images",
+        notes=(
+            "CC BY 4.0 — attribution required in the writeup. Uploaded pre-augmented "
+            "(grayscale, equalised, noise, ±15° rotation, 416x416, ~3 copies per photo). "
+            "Per-character boxes; class names lost upstream (see charboxes.py)."
+        ),
     )
+
+    #: Boxes padded around the character row when no whole-plate box exists, as a
+    #: fraction of the row's width / height: enough to frame the plate for labelling.
+    ROW_PAD_X = 0.12
+    ROW_PAD_Y = 0.55
+
+    def index(self) -> Iterator[Record]:
+        """One record per image (not per box), with the auto-read text in `extra`.
+
+        `plate` stays None: the reading is a pre-fill for `annotate`, not a label.
+        """
+        from alpr.data_sources.charboxes import read_boxes
+
+        errors: list[str] = []
+        skipped = 0
+        for image_path in iter_files(self.dataset_dir, IMAGE_SUFFIXES):
+            label_path = self._label_for(image_path)
+            size = safe_image_size(image_path)
+            if label_path is None or not label_path.exists() or size is None:
+                skipped += 1
+                continue
+            width, height = size
+            boxes = []
+            for raw in label_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = raw.split()
+                if len(parts) != 5:  # polygons: plate outlines without a class we use
+                    continue
+                try:
+                    cls, cx, cy, w, h = parse_yolo_label(raw)
+                    boxes.append((cls, yolo_to_box(cx, cy, w, h, width, height)))
+                except RoboflowError as exc:
+                    if len(errors) < 20:
+                        errors.append(f"{label_path.name}: {exc}")
+            read = read_boxes(boxes)
+            frame = read.plate_box
+            row = read.chars or read.all_chars
+            if frame is None and row:
+                x1 = min(b.x1 for _, b in row)
+                y1 = min(b.y1 for _, b in row)
+                x2 = max(b.x2 for _, b in row)
+                y2 = max(b.y2 for _, b in row)
+                px, py = (x2 - x1) * self.ROW_PAD_X, (y2 - y1) * self.ROW_PAD_Y
+                frame = Box(
+                    max(0.0, x1 - px),
+                    max(0.0, y1 - py),
+                    min(float(width), x2 + px),
+                    min(float(height), y2 + py * 1.6),  # municipality strip below
+                )
+            split = self._split_for(image_path)
+            yield Record(
+                source=self.name,
+                image_path=self.paths.relative(image_path),
+                license_key=self.info.license_key,
+                plate=None,
+                plate_type=PlateType.UNKNOWN,
+                box=frame,
+                corners=None,
+                image_size=(width, height),
+                attribution_url=self.info.url,
+                tags=("roboflow", self.project.project, "grayscale", "preaugmented")
+                + ((split,) if split else ()),
+                extra={
+                    "autoread": read.pattern,
+                    "autoread_status": read.status,
+                    "check": list(read.check),
+                    "chars": [[c, *b.as_list()] for c, b in read.chars],
+                    "reason": read.reason,
+                },
+            )
+        self.last_index_errors = errors
+        self.last_index_skipped = skipped
 
 
 @register
@@ -480,7 +585,7 @@ class PlacasColombiaItmSource(RoboflowSource):
         title="Roboflow placas-colombia (ITM)",
         license_key="mit",
         access=AccessMode.API_KEY,
-        # Glyphs and recognizer evaluation stand in for the own photos until Phase 5
+        # Glyphs and recognizer evaluation stand in for the own photos until the V0 gate
         # (provisional V0; see alpr/plates/testset.py). Backgrounds: vehicle fronts
         # with the plate painted out (alpr/synth/backgrounds.py).
         purposes=frozenset(
@@ -518,7 +623,7 @@ class ProyectoPlacasSource(RoboflowSource):
         title="Roboflow proyecto-placas",
         license_key="cc-by-4.0",
         access=AccessMode.API_KEY,
-        # Glyphs and recognizer evaluation stand in for the own photos until Phase 5
+        # Glyphs and recognizer evaluation stand in for the own photos until the V0 gate
         # (provisional V0; see alpr/plates/testset.py). Backgrounds: vehicle fronts
         # with the plate painted out (alpr/synth/backgrounds.py).
         purposes=frozenset(

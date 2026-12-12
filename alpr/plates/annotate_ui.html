@@ -50,6 +50,9 @@
   .help kbd { background: #0e1012; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--text); }
   .key { color: var(--muted); font-size: 12px; word-break: break-all; }
   .rot { color: var(--accent); font-size: 12px; min-height: 16px; }
+  #autoNote { display: none; margin-top: 8px; padding: 8px 10px; border-radius: 6px;
+              background: #3a3000; color: #ffd75e; font-size: 13px; line-height: 1.4; }
+  #autoNote b.chk { color: #fff; background: #b4232a; padding: 0 4px; border-radius: 3px; }
 </style>
 </head>
 <body>
@@ -76,6 +79,7 @@
       <h3>Plate text</h3>
       <input id="plate" type="text" maxlength="8" autocomplete="off" spellcheck="false" list="plates" placeholder="ABC123">
       <datalist id="plates"></datalist>
+      <div id="autoNote"></div>
     </div>
     <div class="card">
       <h3>Type</h3>
@@ -132,7 +136,8 @@ function say(text, kind) { const m = $("msg"); m.textContent = text || ""; m.cla
 
 function renderState() {
   $("source").textContent = state.source;
-  $("progress").textContent = `${state.labelled} / ${state.total} labelled`;
+  $("progress").textContent = `${state.labelled} / ${state.total} labelled` +
+    (state.prefilled ? ` · ${state.prefilled} pre-filled to check` : "");
   $("barFill").style.width = `${(100 * state.labelled / state.total).toFixed(1)}%`;
   $("distinct").textContent = `${state.coverage.distinct_plates} distinct plates`;
   $("plates").innerHTML = state.plates.map(p => `<option value="${p}">`).join("");
@@ -169,11 +174,26 @@ async function load(i, rot = null, keepForm = false) {
     tags = new Set(lb ? lb.tags : []);
   }
   syncChips();
+  showAuto(keepForm ? null : item.auto);
   await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = `/api/crop/${i}.jpg?r=${rotation}&t=${Date.now()}`; });
   canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
   draw(); updatePreview();
   say("");
   $("plate").focus(); $("plate").select();
+}
+
+// A pre-filled label: say so, and mark the characters the reader was unsure of.
+function showAuto(auto) {
+  const el = $("autoNote");
+  if (!auto) { el.style.display = "none"; el.innerHTML = ""; return; }
+  const read = auto.read || "";
+  const marked = [...read].map((c, k) => auto.check.includes(k) ? `<b class="chk">${c}</b>` : c).join("");
+  el.innerHTML = auto.text_ok
+    ? `Pre-filled. The text was confirmed on another photo of this car — check the corners and save.`
+    : `Pre-filled from the dataset's character boxes (read <code>${marked}</code>).` +
+      (auto.check.length ? ` <b>Check the highlighted character${auto.check.length > 1 ? "s" : ""}</b> —` : "") +
+      ` fix the text if needed, drag the corners onto the plate's outer edge, then save.`;
+  el.style.display = "block";
 }
 
 // Display-only corner naming; the server's order_corners is the authority.

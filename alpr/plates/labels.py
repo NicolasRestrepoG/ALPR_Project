@@ -62,6 +62,23 @@ PLATE_PATTERNS: dict[PlateType, re.Pattern[str]] = {
 
 CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
+#: Pre-filled labels (`annotate prefill`) carry `auto` until a human saves them in
+#: the labelling page. An `auto` label is a suggestion, never ground truth: it does
+#: not count as labelled, and nothing frozen or measured reads it.
+AUTO_TAG = "auto"
+#: Pre-filled text with characters the reader could not settle.
+AUTO_CHECK_TAG = "auto_check"
+#: Still `auto` (corners estimated), but its text was confirmed on another photo of
+#: the same car — the "text verified, corners estimated" training tier.
+AUTO_TEXT_OK_TAG = "auto_text_ok"
+AUTO_TAGS = frozenset({AUTO_TAG, AUTO_CHECK_TAG, AUTO_TEXT_OK_TAG})
+
+
+def is_verified(label: Label) -> bool:
+    """True for a label a human saved; False for an untouched pre-fill."""
+    return AUTO_TAG not in label.tags
+
+
 #: Degrees clockwise -> the tag that records it. 0 has no tag.
 ROTATION_TAGS = {deg: f"rot{deg}" for deg in ROTATIONS if deg}
 
@@ -272,7 +289,7 @@ def coverage(labels: Iterable[Label]) -> Coverage:
     photograph the same car many times; counting images would report coverage that
     is really one vehicle seen eight times.
     """
-    labels = list(labels)
+    labels = [lb for lb in labels if is_verified(lb)]
     by_type = Counter(lb.plate_type.value for lb in labels)
     plates = {lb.plate for lb in labels if lb.plate_type is PlateType.PARTICULAR and lb.plate}
     counts = Counter({c: 0 for c in CHARSET})

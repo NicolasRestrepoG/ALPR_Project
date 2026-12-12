@@ -4,7 +4,7 @@ Two small jobs that every phase needs and no phase owns: finding the repository
 root, and reading credentials without ever putting them in the repository.
 
 **Secrets live in the environment or in a gitignored `.env`, never in code and
-never in `data/manifest.json`.** Phase 1 needs a free Roboflow API key; Sprint 5.3
+never in `data/manifest.json`.** Phase 1 needs a free Roboflow API key; Sprint 7.2
 will need a commercial OCR API key for the baseline comparison. Both arrive the
 same way.
 

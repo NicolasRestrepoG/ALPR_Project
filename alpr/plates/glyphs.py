@@ -32,7 +32,7 @@ exactly as photographed, with their measured ink size in `glyphs.json`; scaling 
 the cell is the renderer's decision, made once for all 36.
 
 Glyphs from one or two cars are marked `low` confidence: check them first when
-Phase 5's per-glyph attribution points at a character.
+Sprint 8.3's per-glyph attribution points at a character.
 """
 
 from __future__ import annotations

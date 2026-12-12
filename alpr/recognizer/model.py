@@ -4,7 +4,7 @@
                                     ├─ PositionalAttentionHead (v0): 6 queries →
                                     │    3 letter logits (26), 3 digit logits (10),
                                     │    validity logit, attention (6 x 24)
-                                    └─ CTCHead (v1, Sprint 5.3 ablation): BiGRU → 37-way
+                                    └─ CTCHead (v1, Sprint 7.1 head ablation): BiGRU → 37-way
 
 Parameter counts are contracts, tested exactly: trunk 2,353,888; attention head
 183,533; CTC head 305,957. If a count is off, a layer is wrong.
@@ -137,7 +137,7 @@ class PositionalAttentionHead(nn.Module):
 
 
 class CTCHead(nn.Module):
-    """v1, for the Sprint 5.3 ablation: BiGRU (256 → 128 per direction) and a
+    """v1, for the Sprint 7.1 head ablation: BiGRU (256 → 128 per direction) and a
     37-way classifier (blank + 0-9 + A-Z) per column, trained with CTC."""
 
     def __init__(self) -> None:

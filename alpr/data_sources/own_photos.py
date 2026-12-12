@@ -237,7 +237,7 @@ class OwnPhotosSource(Source):
     def missing_characters(labels: dict[str, Label], minimum: int = 5) -> set[str]:
         """Characters appearing fewer than `minimum` times across labelled plates.
 
-        Phase 5 ranks errors per glyph. A character seen twice produces a ranking
+        Sprint 8.3 ranks errors per glyph. A character seen twice produces a ranking
         that is statistical noise, so this is an exit-gate item, not a nicety.
         """
         counts: dict[str, int] = {}

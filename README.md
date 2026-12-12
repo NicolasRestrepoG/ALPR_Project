@@ -1,23 +1,30 @@
 # ALPR Colombia
 
-Automatic license plate recognition for Colombian *particular* plates, for vehicle
-access control at a residential building.
+Automatic license plate recognition for Colombian *particular* plates — and a study
+of how to train a plate reader on data from elsewhere (real Chinese plates from
+CCPD, synthetic Colombian plates) and use it in Colombia: what each source is worth
+on its own and mixed, how many labelled Colombian plates each is worth, and how much
+of the gap to a Colombian-trained model adaptation methods close. The application
+that frames it is vehicle access control at a residential building.
 
-The project is planned in 8 phases and 20 sprints. This README covers only how to
-run what currently exists.
+The project is planned in 12 phases: 1–4 build the data, the synthetic generator
+and the recognizer; 5–9 are the cross-domain study; 10–12 are detection and
+deployment. This README covers only how to run what currently exists.
 
-**Status: Phases 1–3 complete; Phase 4 in progress (Sprint 4.2).** `data_sources`
+**Status: Phases 1–4 complete; Phase 5 in progress (Sprint 5.1).** `data_sources`
 has all eleven sources registered, licence-audited and reachable through one
 command. `plates` has the MT-001 geometry, rectification, the `annotate`
-labelling tool, a frozen provisional test set, the 36 extracted glyphs, and the
-plate renderer. `synth` has the degradation pipeline, the background corpus and the
-hash-identified corpus builder. `recognizer` has the model and the training loop.
-Nothing else exists yet, deliberately — one phase creates one module, and nothing
-is scaffolded ahead.
+labelling tool, a frozen provisional test set, the 36 extracted glyphs, the
+plate renderer, pre-filled labels and the study's train/unlabelled/test splits.
+`synth` has the degradation pipeline, the background corpus and the
+hash-identified corpus builder. `recognizer` has the model and the training loop —
+its synthetic-only model is the study's in-format synthetic reference. Nothing else
+exists yet, deliberately — one phase creates one module, and nothing is scaffolded
+ahead.
 
-Own photographs are deferred until just before Phase 5. Until then, the glyph
-source and a provisional test set come from the Roboflow images, labelled with
-`annotate`.
+Own photographs are deferred until the V0 gate (Sprint 9.2), where they become the
+final, independent test set. Until then, the glyph source and the provisional test
+set come from the Roboflow images, labelled with `annotate`.
 
 ## Setup
 
@@ -100,7 +107,7 @@ ALPR_DATA_ROOT=/Volumes/external/alpr acquire fetch ccpd
 | `divipola` · `mt001` | Colombian public government data | yes | automatic | 1,021 municipalities |
 | `roboflow_placas_colombia_itm` | MIT | yes | API key | 100 images |
 | `roboflow_proyecto_placas` | CC BY 4.0 | yes | API key | 274 images |
-| `roboflow_placas_colombianas` | CC BY 4.0 | yes | API key | **blocked upstream** |
+| `roboflow_placas_colombianas` | CC BY 4.0 | yes | API key + your fork | 1,760 images, pre-augmented |
 | `own_photos` | own work | yes | **you, with a phone** | |
 | `platesmania` | site terms, per-image backlink | no | manual | |
 | `dashcam` | YouTube ToS, per video | no | manual | |
@@ -109,10 +116,21 @@ ALPR_DATA_ROOT=/Volumes/external/alpr acquire fetch ccpd
 Licences for the two projects the plan listed as "unverified" were read from the
 Roboflow API on 2026-08-09 — MIT and CC BY 4.0 — so both are on the clean path.
 
-`roboflow_placas_colombianas` has 1,770 images but **zero generated versions**
-upstream, and only a project's owner can generate one. Nothing to export until
-someone forks it into their own workspace and generates a version there (with no
-augmentation).
+`roboflow_placas_colombianas` has **zero generated versions** upstream, and only a
+project's owner can generate one. It is exported from your own fork instead: fork it
+on Universe, generate a version with no augmentation, and set
+`ROBOFLOW_PLACAS_COLOMBIANAS_FORK=<workspace>/<project>/<version>` in `.env` (kept
+out of code because a personal workspace slug can contain an email address).
+Attribution still names the original project.
+
+What arrives is not a set of raw photos. The project was uploaded as a Roboflow
+*augmented export*: every image is grayscale, contrast-equalised, salt-and-pepper
+noised, rotated up to ±15° and **stretched** to 416 × 416, with about three copies
+of each photo. Its boxes are per character, and its class names were overwritten by
+lines of a README; the class → character map was recovered by eye and lives in
+`alpr/data_sources/charboxes.py`. The index has one record per image, carrying the
+auto-read text — a pre-fill, never a label. These photos are used for training and
+unsupervised adaptation, never as a test set.
 
 Mapillary is deliberately absent: plates are auto-blurred at upload, which makes it
 structurally useless here.
@@ -213,6 +231,49 @@ plates, frozen into `data/provisional_test/provisional/`:
 Read entries with `load_entries` and images with `entry_image` from
 `alpr.plates.testset` (it applies any rotation tag). These images must never be
 trained on, including in a later detector fine-tuning split.
+
+### Pre-filled labels — `annotate prefill`
+
+For a source whose index carries an auto-read text (today: `placas-colombianas`):
+
+```bash
+annotate prefill roboflow_placas_colombianas   # text + corners for every readable photo
+annotate serve roboflow_placas_colombianas     # review: new cars first
+annotate status roboflow_placas_colombianas    # progress, and how good the corner guess is
+```
+
+- **Corners come from the character boxes.** The six character cells sit at known
+  places on an MT-001 plate; the row of box centres gives the plate's rotation and
+  horizontal scale, the box heights its vertical scale (the stretch makes the two
+  differ). Photos whose boxes do not fit a plate (residual over 6 mm) get no pre-fill.
+- **A pre-fill is marked `auto` and is not a label**: it does not count as labelled,
+  `freeze`, `measure` and `glyphs` never read it, and the page shows a yellow banner
+  with the characters the reader was unsure of highlighted.
+- **Saving a page verifies it.** The `auto` tags are dropped, and the car's other
+  photos (the augmented copies) receive the confirmed text and an `auto_text_ok`
+  tag: text verified, corners still estimated. Review one photo per car.
+- `annotate status` compares the estimated corners with the ones you corrected
+  (mean and p95 error as % of plate width) — the number that says whether the
+  copies may train on estimated corners.
+
+### The study splits — `annotate splits`
+
+```bash
+annotate splits            # build data/study/splits/v1/
+annotate splits --check    # checksums, the CO-test version, and the leak audit
+```
+
+- **CO-test** is a frozen set (`provisional` for now), referenced by name and by the
+  digest of its `SHA256SUMS`; splits built on one version refuse another.
+- **CO-train** is every verified particular plate from every labelled source, in two
+  tiers (`verified`; `text_verified` = text confirmed, corners estimated), minus any
+  CO-test car (by plate string), any CO-test photo, and any near-copy of one (by
+  perceptual hash).
+- **CO-unlab** is pre-filled photos no one has confirmed, for unsupervised
+  adaptation. A photo whose reading could match a CO-test plate (`?` matches anything)
+  is left out, as is any photo with no reading to check.
+- No car is in two splits; the audit runs on every build and every load. Splits are
+  never rewritten — `--replace --reason` moves the old ones aside.
 
 ### The glyphs — `annotate glyphs`
 
@@ -356,7 +417,7 @@ is Phase 4's first job: the correct order must win by at least 3 points.
 |---|---|---|
 | Trunk: ten 3×3 conv+BN+ReLU, 32→64→128→256→256; pooling 2,2,2 then (2,1),(2,1),(3,1) | 3×96×192 → 24×256 | 2,353,888 |
 | Positional attention head: 6 learned queries over 24 columns; letter classifiers (26) at positions 1–3, digit classifiers (10) at 4–6; validity head | → 6 logit sets + validity | 183,533 |
-| CTC head (the Sprint 5.3 ablation): BiGRU 256→2×128, 37-way | → 24×37 | 305,957 |
+| CTC head (head ablation, Sprint 7.1): BiGRU 256→2×128, 37-way | → 24×37 | 305,957 |
 
 The parameter counts are tested exactly: if one is off, a layer is wrong. The
 validity head max-pools the 24 columns (§9.2 says mean): a motorbike plate differs
@@ -445,12 +506,15 @@ alpr/data_sources/   [phase 1]  acquisition — one module per source
   manifest                      what's on disk, when, under what terms + the audit
   imagesize                     header-only image dimensions, no image library
   assets · ccpd · roboflow · gated · platesmania · dashcam · own_photos
+  charboxes                     plate text from per-character boxes (placas-colombianas)
   acquire            (CLI)
 alpr/plates/         [phase 2]  the plate domain model
   geometry                      MT-001 in millimetres — single source of truth
   rectify                       4 corners → canonical 192 × 96 crop
   labels                        label storage, items to label, coverage
   testset                       freeze and verify the provisional test set
+  prefill                       corners from character boxes, pre-filled labels, car groups
+  splits                        the study's CO-train / CO-unlab / CO-test, leak-audited
   glyphs                        extract the 36 characters + logo from labelled plates
   render                        PlateSpec → embossed, lit 1320 × 640 plate
   annotate           (CLI)      click-4-corners labelling tool
@@ -475,7 +539,7 @@ data/                           never in version control
 docs/
   shooting_guide.md             field manual for the four photo sessions
   capture_app_spec.md           build spec for the phone capture app
-  legal_privacy_co.md           started here, finished in Phase 8
+  legal_privacy_co.md           started here, finished in Phase 12
 ```
 
 ## Shooting the real test set
