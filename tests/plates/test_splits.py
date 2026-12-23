@@ -138,6 +138,30 @@ def test_cli_builds_and_checks(study, monkeypatch, capsys):
 
     monkeypatch.setattr(DataPaths, "default", classmethod(lambda cls: study))
     assert main(["splits"]) == 0
-    assert "CO-train  3 photos, 2 cars" in capsys.readouterr().out
+    assert "CO-train  3 photos, 2 particular cars" in capsys.readouterr().out
     assert main(["splits", "--check"]) == 0
     assert "intact, no leaks" in capsys.readouterr().out
+
+
+def test_trailer_plates_train_but_are_not_counted_as_cars(study):
+    from alpr.data_sources.base import PlateType
+    from alpr.plates.labels import LabelStore, labels_path
+
+    store = LabelStore(labels_path(study, "pc"))
+    lb = store.get("raw/pc/p4.png")
+    store.put(lb.filename, plate="R27484", plate_type=PlateType.TRAILER, corners=lb.corners)
+    entries, _ = collect(study)
+    p4 = _by(entries, "train")["p4.png"]
+    assert p4.plate_type == "trailer" and p4.tier == "verified"
+    report = build(study)
+    assert report.train == 4 and report.train_cars == 2
+    assert report.train_by_type == {"particular": 3, "trailer": 1}
+
+
+def test_trailer_text_is_checked():
+    from alpr.data_sources.base import PlateType
+    from alpr.plates.labels import LabelError, validate
+
+    assert validate("r-27484", PlateType.TRAILER) == "R27484"
+    with pytest.raises(LabelError, match="R or S and five digits"):
+        validate("R2748", PlateType.TRAILER)

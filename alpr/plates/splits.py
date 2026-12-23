@@ -8,12 +8,15 @@ of each photo. So:
 * **CO-test** is a frozen set (`annotate freeze`), referenced by name and by the
   digest of its `SHA256SUMS`. Splits built against one version of a test set refuse
   to be used against another.
-* **CO-train** holds verified labels of particular plates from every labelled source,
-  minus any plate string in CO-test, any photo that *is* a CO-test photo, and any
-  photo whose perceptual hash is within a few bits of one (the same photo re-encoded
+* **CO-train** holds verified labels of readable plates from every labelled source —
+  particular plates, and trailer plates (R/S and five digits: the same yellow plate,
+  useful character data for a sequence reader, though never in CO-test) — minus any
+  plate string in CO-test, any photo that *is* a CO-test photo, and any photo whose
+  perceptual hash is within a few bits of one (the same photo re-encoded
   or re-uploaded). Two tiers: `verified` (text and corners by hand) and
   `text_verified` (text confirmed on another photo of the car, corners estimated
-  from the character boxes).
+  from the character boxes). Every entry carries its `plate_type`, so a model that
+  reads only LLLDDD filters to particular plates; car counts are of particular plates.
 * **CO-unlab** holds photos whose text no one has confirmed, for unsupervised
   adaptation. Only photos with an auto-read pattern are admitted, and none whose
   pattern could match a CO-test plate (`?` matches anything) — a photo that might be
@@ -101,10 +104,15 @@ class SplitReport:
     unlab: int = 0
     excluded_test_car: int = 0
     excluded_test_photo: int = 0
-    excluded_not_particular: int = 0
+    train_by_type: dict[str, int] = field(default_factory=dict)
+    excluded_not_readable: int = 0
     unlab_excluded_maybe_test: int = 0
     unlab_excluded_no_read: int = 0
     problems: list[str] = field(default_factory=list)
+
+
+#: Plate types whose text trains a reader. CO-test holds particular plates only.
+TRAIN_TYPES = frozenset({PlateType.PARTICULAR, PlateType.TRAILER})
 
 
 def splits_dir(paths: DataPaths, name: str) -> Path:
@@ -156,8 +164,8 @@ def collect(
             if tier is None:
                 pending_unlab.append((source, item, image_path, grayscale, label, pattern))
                 continue
-            if label.plate_type is not PlateType.PARTICULAR or not label.plate:
-                report.excluded_not_particular += 1
+            if label.plate_type not in TRAIN_TYPES or not label.plate:
+                report.excluded_not_readable += 1
                 continue
             if label.plate in test_plates:
                 report.excluded_test_car += 1
@@ -275,7 +283,8 @@ def build(
     unlab = [e for e in entries if e.split == "unlab"]
     report.path = dest
     report.train = len(train)
-    report.train_cars = len({e.plate for e in train})
+    report.train_cars = len({e.plate for e in train if e.plate_type == PlateType.PARTICULAR})
+    report.train_by_type = dict(Counter(e.plate_type for e in train))
     report.train_by_tier = dict(Counter(e.tier for e in train))
     report.train_by_source = dict(Counter(e.source for e in train))
     report.unlab = len(unlab)
@@ -298,12 +307,13 @@ def build(
         "train_cars": report.train_cars,
         "train_by_tier": report.train_by_tier,
         "train_by_source": report.train_by_source,
+        "train_by_type": report.train_by_type,
         "unlab": report.unlab,
         "test_cars": report.test_cars,
         "excluded": {
             "train_test_car": report.excluded_test_car,
             "train_test_photo": report.excluded_test_photo,
-            "train_not_particular": report.excluded_not_particular,
+            "train_not_readable": report.excluded_not_readable,
             "unlab_maybe_test": report.unlab_excluded_maybe_test,
             "unlab_no_read": report.unlab_excluded_no_read,
         },
@@ -357,16 +367,18 @@ def _readme(meta: dict) -> str:
     ex = meta["excluded"]
     tiers = ", ".join(f"{k} {v}" for k, v in sorted(meta["train_by_tier"].items()))
     by_src = "\n".join(f"  {k}: {v}" for k, v in sorted(meta["train_by_source"].items()))
+    types = ", ".join(f"{k} {v}" for k, v in sorted(meta["train_by_type"].items()))
     return (
         f"Study splits '{meta['name']}' — built {meta['created']}\n\n"
         f"CO-test: frozen set '{meta['test']['name']}' (SHA256SUMS digest "
         f"{meta['test']['sums_digest']}), {meta['test_cars']} distinct particular cars.\n"
-        f"CO-train: {meta['train']} photos of {meta['train_cars']} cars ({tiers}).\n"
+        f"CO-train: {meta['train']} photos, {meta['train_cars']} particular cars ({tiers}).\n"
+        f"  by plate type: {types}\n"
         f"{by_src}\n"
         f"CO-unlab: {meta['unlab']} photos, corners estimated, text unconfirmed.\n\n"
         f"Excluded from CO-train: {ex['train_test_car']} photos of CO-test cars, "
         f"{ex['train_test_photo']} CO-test photos or near-copies, "
-        f"{ex['train_not_particular']} not particular plates.\n"
+        f"{ex['train_not_readable']} of plate types that are not read.\n"
         f"Excluded from CO-unlab: {ex['unlab_maybe_test']} that could be CO-test cars, "
         f"{ex['unlab_no_read']} with no reading to check against CO-test.\n\n"
         "Rules: no car in more than one split; unsupervised methods read CO-unlab only;\n"

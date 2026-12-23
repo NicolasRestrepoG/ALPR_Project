@@ -58,6 +58,8 @@ PLATE_PATTERNS: dict[PlateType, re.Pattern[str]] = {
     PlateType.PARTICULAR: re.compile(r"^[A-Z]{3}[0-9]{3}$"),
     PlateType.PUBLICO: re.compile(r"^[A-Z]{3}[0-9]{3}$"),
     PlateType.MOTO: re.compile(r"^[A-Z]{3}[0-9]{2}[A-Z]?$"),
+    # trailers and semi-trailers (remolque / semirremolque): R or S, five digits
+    PlateType.TRAILER: re.compile(r"^[RS][0-9]{5}$"),
 }
 
 CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -178,7 +180,12 @@ def validate(plate: str | None, plate_type: PlateType) -> str | None:
         raise LabelError("a particular plate needs its text (or mark it 'unknown')")
     pattern = PLATE_PATTERNS.get(plate_type)
     if text is not None and pattern is not None and not pattern.match(text):
-        expected = {"moto": "LLLDDL", "particular": "LLLDDD", "publico": "LLLDDD"}
+        expected = {
+            "moto": "LLLDDL",
+            "particular": "LLLDDD",
+            "publico": "LLLDDD",
+            "trailer": "R or S and five digits",
+        }
         raise LabelError(
             f"{text!r} is not a {plate_type.value} plate (format {expected[plate_type.value]})"
         )

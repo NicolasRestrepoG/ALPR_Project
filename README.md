@@ -265,10 +265,13 @@ annotate splits --check    # checksums, the CO-test version, and the leak audit
 
 - **CO-test** is a frozen set (`provisional` for now), referenced by name and by the
   digest of its `SHA256SUMS`; splits built on one version refuse another.
-- **CO-train** is every verified particular plate from every labelled source, in two
+- **CO-train** is every verified readable plate from every labelled source, in two
   tiers (`verified`; `text_verified` = text confirmed, corners estimated), minus any
   CO-test car (by plate string), any CO-test photo, and any near-copy of one (by
-  perceptual hash).
+  perceptual hash). Trailer plates (R or S and five digits, the same yellow plate)
+  are admitted too: good character data for a sequence reader. Every entry keeps its
+  plate type, so an LLLDDD-only model filters them out; car counts are particular
+  cars, and CO-test stays particular only.
 - **CO-unlab** is pre-filled photos no one has confirmed, for unsupervised
   adaptation. A photo whose reading could match a CO-test plate (`?` matches anything)
   is left out, as is any photo with no reading to check.

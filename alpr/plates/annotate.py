@@ -711,7 +711,9 @@ def cmd_splits(args: argparse.Namespace) -> int:
     tiers = ", ".join(f"{k} {v}" for k, v in sorted(r.train_by_tier.items()))
     print(f"splits written to {r.path}")
     print(f"  CO-test   '{r.test_name}': {r.test_cars} particular cars (frozen, referenced)")
-    print(f"  CO-train  {r.train} photos, {r.train_cars} cars ({tiers})")
+    types = ", ".join(f"{k} {v}" for k, v in sorted(r.train_by_type.items()))
+    print(f"  CO-train  {r.train} photos, {r.train_cars} particular cars ({tiers})")
+    print(f"              by plate type: {types}")
     for src, n in sorted(r.train_by_source.items()):
         print(f"              {src}: {n}")
     print(f"  CO-unlab  {r.unlab} photos (text unconfirmed, corners estimated)")
